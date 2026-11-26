@@ -301,6 +301,7 @@ CamSlicer::CamSlicer(const ON_UUID& plugin_uuid)
     m_tool->tooltip = "Select a tool for the CAM-block";
     m_tool->tooltype_filter.push_back(Aion::ToolType::ttVolumetric);
     m_tool->tooltype_filter.push_back(Aion::ToolType::ttExtruder);
+    m_tool->tooltype_filter.push_back(Aion::ToolType::ttTriggered);
 
     m_last_tool = new Aion::ConfigOptionTool();
     this->m_options.addOption("lastTool", m_last_tool);
