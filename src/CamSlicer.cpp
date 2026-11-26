@@ -1281,6 +1281,25 @@ Aion::OptionsGroups CamSlicer::getOptionsByGroup()
     //const ToolConfig* tool_config = AionData().config.getTool(m_tool->getString());
     result.push_back(group_tool);
 
+    // If there is only one extruder or volumetric tool in the config, we select it automatically.
+    const Aion::DrawingConfig* drawing_config = getConfig();
+    if (m_tool->getString().empty() && drawing_config) {
+        const std::vector<const Aion::ToolConfig*> extruder_tools = drawing_config->machineConfig().toolList({ Aion::ToolType::ttExtruder });
+        const std::vector<const Aion::ToolConfig*> volumetric_tools = drawing_config->machineConfig().toolList({ Aion::ToolType::ttVolumetric });
+        if (extruder_tools.size() == 1) {
+            m_tool->deserialize(extruder_tools[0]->name().getString());
+        }
+        else if (extruder_tools.empty() && volumetric_tools.size() == 1) {
+            m_tool->deserialize(volumetric_tools[0]->name().getString());
+        }
+        // otherwise the user has to choose a tool
+
+        if (!m_tool->getString().empty()) {
+            // We changed the tool, so we need to update the default values of the other options
+            onOptionChanged(m_tool);
+        }
+    }
+
     if (!m_tool->getString().empty()) {
         Aion::OptionsGroup group_geometry;
         group_geometry.name = "Geometry";
