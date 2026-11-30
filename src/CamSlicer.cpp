@@ -102,9 +102,11 @@ static const std::vector<std::pair<const char*, std::vector<const char*>>> UNSUP
     {"are ignored, set retract_before_travel and retract_layer_change instead", {
         "filament_retract_before_travel", "filament_retract_layer_change",
     }},
-    {"are ignored, there are no fan commands", {
-        "fan_always_on", "fan_below_layer_time", "min_fan_speed", "max_fan_speed", "bridge_fan_speed", "disable_fan_first_layers",
-        "full_fan_speed_layer", "enable_dynamic_fan_speeds",
+    {"are not supported and are ignored, the fan speed is constant within a layer", {
+        "bridge_fan_speed", "enable_dynamic_fan_speeds",
+    }},
+    {"are ignored, the fan speeds are set in Aion's material", {
+        "min_fan_speed", "max_fan_speed", "fan_below_layer_time", "disable_fan_first_layers",
     }},
     {"are ignored, the speeds are set by the speed options of this block and the travel speed by Aion", {
         "perimeter_speed", "external_perimeter_speed", "small_perimeter_speed", "infill_speed", "solid_infill_speed",
@@ -135,7 +137,7 @@ static const std::vector<std::pair<const char*, std::vector<const char*>>> UNSUP
     }},
     {"are not supported and are ignored", {
         "arc_fitting", "only_retract_when_crossing_perimeters", "avoid_crossing_perimeters", "avoid_crossing_curled_overhangs",
-        "cooling_slowdown_logic", "cooling_perimeter_transition_distance",
+        "cooling_slowdown_logic", "cooling_perimeter_transition_distance", "full_fan_speed_layer",
     }},
     {"are not supported, a normal seam is placed at the start of the scarf instead", {
         "scarf_seam_placement",
@@ -143,7 +145,8 @@ static const std::vector<std::pair<const char*, std::vector<const char*>>> UNSUP
 };
 
 // PrusaSlicer options that prefill the "Advanced options" field, grouped by the comment line above them.
-// Not listed: options from applyConfigOptionsToSlicerConfig, the speeds, UNSUPPORTED_OPTIONS and the options without effect for single tool machines
+// Not listed: options from applyConfigOptionsToSlicerConfig, the speeds, UNSUPPORTED_OPTIONS (incl. the fan settings of Aion's material) and the options without effect for single tool machines.
+// Listing a key here would overwrite the value from the cam block options, because the "Advanced options" are applied last.
 static const std::vector<std::pair<const char*, std::vector<const char*>>> SLICER_OPTION_GROUPS{
     {"Layers and perimeters", {
         "spiral_vase", "top_solid_min_thickness", "bottom_solid_min_thickness", "extra_perimeters", "extra_perimeters_on_overhangs",
@@ -190,7 +193,7 @@ static const std::vector<std::pair<const char*, std::vector<const char*>>> SLICE
         "elefant_foot_compensation", "bridge_flow_ratio", "interface_shells", "filament_shrinkage_compensation_xy",
         "filament_shrinkage_compensation_z",
     }},
-    {"Minimum layer time", {
+    {"Cooling (minimum layer time and fan), more fan settings are in Aion's material", {
         "cooling", "slowdown_below_layer_time", "min_print_speed",
     }},
     {"Retraction of the tool", {
@@ -547,6 +550,26 @@ void CamSlicer::applyConfigOptionsToSlicerConfig(Slic3r::DynamicPrintConfig& s_c
     });
 }
 
+bool CamSlicer::applyMaterialFanSettings(Slic3r::DynamicPrintConfig& s_config) const
+{
+    const Aion::DrawingConfig* drawing_config = getConfig();
+    if (!drawing_config) {
+        return false;
+    }
+    const Aion::MaterialConfig* material = drawing_config->machineConfig().getToolMaterialPtr(m_tool->getString());
+    // only filament materials have fan settings
+    if (!material || material->materialtype() != Aion::MaterialConfig::MaterialType::mtFilament) {
+        return false;
+    }
+    s_config.set_deserialize_strict({
+        { "min_fan_speed", material->min_fan_speed().getInt() },
+        { "max_fan_speed", material->max_fan_speed().getInt() },
+        { "fan_below_layer_time", material->min_fan_speed_above().getInt() },
+        { "disable_fan_first_layers", material->fan_off_first_layers().getInt() },
+    });
+    return true;
+}
+
 bool CamSlicer::loadSlicerConfig(Slic3r::DynamicPrintConfig& s_config, Aion::Errorlist& errors)
 {
     // PrusaSlicer defaults, overlaid with the shipped baseline config
@@ -717,6 +740,55 @@ double CamSlicer::getSpeedForExtrusionRole(Slic3r::ExtrusionRole s_role, bool is
     }
     // roles without an own speed use the print speed
     return speed;
+}
+
+int CamSlicer::getFanSpeedForLayer(size_t layer_index, double layer_time) const {
+    const int min_fan_speed = m_print_config.min_fan_speed.get_at(0);
+    int fan_speed = m_print_config.fan_always_on.get_at(0) ? min_fan_speed : 0;
+    // disable the fan on the first n layers
+    if (int(layer_index) < m_print_config.disable_fan_first_layers.get_at(0)) {
+        return 0;
+    }
+    // calculate the fan speed based on the layer time, if cooling is enabled
+    if (m_print_config.cooling.get_at(0)) {
+        const int max_fan_speed = m_print_config.max_fan_speed.get_at(0);
+        const double slowdown_below_layer_time = m_print_config.slowdown_below_layer_time.get_at(0);
+        const double fan_below_layer_time = m_print_config.fan_below_layer_time.get_at(0);
+        if (layer_time < slowdown_below_layer_time) {
+            // short layer: max fan speed
+            fan_speed = max_fan_speed;
+        }
+        else if (layer_time < fan_below_layer_time) {
+            // otherwise, interpolate linearly between the min and max fan speed based on the layer time
+            const double t = (layer_time - slowdown_below_layer_time) / (fan_below_layer_time - slowdown_below_layer_time);
+            fan_speed = int(std::floor(t * min_fan_speed + (1.0 - t) * max_fan_speed));
+        }
+    }
+    return fan_speed;
+}
+
+void CamSlicer::computeLayerTime(size_t layer_begin, double& fixed_time, double& adjustable_time) const
+{
+    fixed_time = 0.0;
+    adjustable_time = 0.0;
+    for (size_t i = layer_begin; i < m_toolpaths.size(); ++i) {
+        const Aion::ToolpathEntity* const entity = m_toolpaths[i].get();
+        const bool is_path = dynamic_cast<const Aion::ToolpathPath*>(entity) != nullptr;
+        const Aion::ToolpathElements* const points = entity->getToolpathPoints();
+        for (size_t j = 1; j < points->size(); ++j) {
+            const double speed = (*points)[j].getSpeed() > 0.0 ? (*points)[j].getSpeed() : entity->speed;
+            if (speed <= 0.0) {
+                continue;
+            }
+            const double time = (*points)[j - 1].getPoint().DistanceTo((*points)[j].getPoint()) / speed;
+            if (is_path) {
+                adjustable_time += time;
+            }
+            else {
+                fixed_time += time;
+            }
+        }
+    }
 }
 
 void CamSlicer::createToolpathForSlicerpath(Aion::ToolpathPath* const path_ptr, const Slic3r::GCode::SmoothPathElement& s_element, double path_z, const ON_Xform& transform, const ON_3dVector& dir, bool is_small_perimeter, bool is_first_layer) const {
@@ -896,14 +968,14 @@ void CamSlicer::processSmoothPath(const Slic3r::GCode::SmoothPath& s_path, doubl
     m_toolpaths.emplace_back(std::move(path));
 }
 
-void CamSlicer::processSortedExtrusions(const std::vector<Slic3r::GCode::ExtrusionOrder::ExtruderExtrusions>& s_extrusions, const Slic3r::GCode::ObjectLayerToPrint& s_layer_to_print, const Aion::ToolConfig* tool_config, const ON_Xform& transform, const ON_3dVector& dir, std::optional<Slic3r::Point>& last_pos)
+void CamSlicer::processSortedExtrusions(const std::vector<Slic3r::GCode::ExtrusionOrder::ExtruderExtrusions>& s_extrusions, const Slic3r::GCode::ObjectLayerToPrint& s_layer_to_print, size_t layer_index, const Aion::ToolConfig* tool_config, const ON_Xform& transform, const ON_3dVector& dir, std::optional<Slic3r::Point>& last_pos)
 {
     // get the layer and the support bottom_z (they are grouped by top_z)
     const double layer_z = s_layer_to_print.layer()->bottom_z();
     const double support_z = s_layer_to_print.support_layer ? s_layer_to_print.support_layer->bottom_z() : layer_z;
     // the travel to the first path of this layer is a layer change
     bool layer_change = true;
-    // first toolpath of this layer, for the slowdown to the minimum layer time
+    // first toolpath of this layer, for the slowdown to the minimum layer time and fan speed calculation
     const size_t layer_begin = m_toolpaths.size();
 
     // this should always be one loop because there is only one tool.
@@ -961,52 +1033,43 @@ void CamSlicer::processSortedExtrusions(const std::vector<Slic3r::GCode::Extrusi
         }
     }
 
-    // check if cooling is enabled and slowdown_below_layer_time is set, otherwise skip the slowdown
-    const double min_layer_time = m_print_config.slowdown_below_layer_time.get_at(0);
-    if (!m_print_config.cooling.get_at(0) || min_layer_time <= 0.0) {
-        return;
-    }
-
     // calculate the fixed (travels) and adjustable (extrusions) time of the layer
     double fixed_time = 0.0;
     double adjustable_time = 0.0;
-    for (size_t i = layer_begin; i < m_toolpaths.size(); ++i) {
-        const Aion::ToolpathEntity* const entity = m_toolpaths[i].get();
-        const bool is_path = dynamic_cast<const Aion::ToolpathPath*>(entity) != nullptr;
-        const Aion::ToolpathElements* const points = entity->getToolpathPoints();
-        for (size_t j = 1; j < points->size(); ++j) {
-            const double speed = (*points)[j].getSpeed() > 0.0 ? (*points)[j].getSpeed() : entity->speed;
-            if (speed <= 0.0) {
+    computeLayerTime(layer_begin, fixed_time, adjustable_time);
+
+    // slow down the extrusions if cooling is enabled and the layer is shorter than slowdown_below_layer_time (and a slowdown is possible)
+    const double min_layer_time = m_print_config.slowdown_below_layer_time.get_at(0);
+    if (m_print_config.cooling.get_at(0) && min_layer_time > 0.0 && adjustable_time > 0.0 &&
+        fixed_time + adjustable_time < min_layer_time && min_layer_time - fixed_time > 0.0) {
+        // Adjust the speed to not exceed the minimum layer time
+        const double factor = adjustable_time / (min_layer_time - fixed_time);
+        const double min_speed = m_print_config.min_print_speed.get_at(0);
+        for (size_t i = layer_begin; i < m_toolpaths.size(); ++i) {
+            if (dynamic_cast<const Aion::ToolpathPath*>(m_toolpaths[i].get()) == nullptr) {
                 continue;
             }
-            const double time = (*points)[j - 1].getPoint().DistanceTo((*points)[j].getPoint()) / speed;
-            if (is_path) {
-                adjustable_time += time;
-            }
-            else {
-                fixed_time += time;
+            for (Aion::ToolpathElement& point : *m_toolpaths[i]->getToolpathPoints()) {
+                const double speed = point.getSpeed();
+                double new_speed = speed * factor;
+                // limit the speed to min_speed
+                if (new_speed < min_speed) {
+                    new_speed = std::min(speed, min_speed);
+                }
+                point.setSpeed(new_speed);
             }
         }
+        // recalculate the fixed and adjustable time of the layer after the slowdown
+        computeLayerTime(layer_begin, fixed_time, adjustable_time);
     }
-    // skip if there is no slow down needed or not possible
-    if (adjustable_time <= 0.0 || fixed_time + adjustable_time >= min_layer_time || min_layer_time - fixed_time <= 0.0) {
-        return;
-    }
-    // Adjust the speed to not exceed the minimum layer time
-    const double factor = adjustable_time / (min_layer_time - fixed_time);
-    const double min_speed = m_print_config.min_print_speed.get_at(0);
-    for (size_t i = layer_begin; i < m_toolpaths.size(); ++i) {
-        if (dynamic_cast<const Aion::ToolpathPath*>(m_toolpaths[i].get()) == nullptr) {
-            continue;
-        }
-        for (Aion::ToolpathElement& point : *m_toolpaths[i]->getToolpathPoints()) {
-            const double speed = point.getSpeed();
-            double new_speed = speed * factor;
-            // limit the speed to min_speed
-            if (new_speed < min_speed) {
-                new_speed = std::min(speed, min_speed);
+
+    if (m_has_fan_settings) {
+        // Set the fan speed for the layer
+        const int fan_speed = getFanSpeedForLayer(layer_index, fixed_time + adjustable_time);
+        for (size_t i = layer_begin; i < m_toolpaths.size(); ++i) {
+            if (dynamic_cast<const Aion::ToolpathPath*>(m_toolpaths[i].get()) != nullptr) {
+                m_toolpaths[i]->setCooling(fan_speed);
             }
-            point.setSpeed(new_speed);
         }
     }
 }
@@ -1099,13 +1162,6 @@ bool CamSlicer::generateToolpath(Aion::Errorlist& errors)
         errors.push_back(Aion::Error(Aion::ErrorClass::Critical, "Invalid slicer configuration: " + config_error));
         return false;
     }
-    // Apply the config to the m_print_config
-    m_print_config.apply(s_config, true);
-    // Aion prints with one tool, Warning if multiple tools are configured in the slicer config.
-    if (m_print_config.nozzle_diameter.size() > 1) {
-        errors.push_back(Aion::Error(Aion::ErrorClass::Critical, "Slicing not possible: Multiple tools are configured, only one tool is supported."));
-        return false;
-    }
     // inform about options that are changed from the PrusaSlicer default, but only act in PrusaSlicer's G-code export.
     // s_config is used, because the filament overrides are not part of m_print_config.
     for (const auto& [reason, keys] : UNSUPPORTED_OPTIONS) {
@@ -1126,7 +1182,16 @@ bool CamSlicer::generateToolpath(Aion::Errorlist& errors)
             errors.push_back(Aion::Error(Aion::ErrorClass::Info, "Slicer options " + changed_keys + " " + reason + "."));
         }
     }
+    // Apply the fan settings
+    m_has_fan_settings = applyMaterialFanSettings(s_config);
 
+    // Apply the config to the m_print_config
+    m_print_config.apply(s_config, true);
+    // Aion prints with one tool, Warning if multiple tools are configured in the slicer config.
+    if (m_print_config.nozzle_diameter.size() > 1) {
+        errors.push_back(Aion::Error(Aion::ErrorClass::Critical, "Slicing not possible: Multiple tools are configured, only one tool is supported."));
+        return false;
+    }
     // Create slicer Meshes from the ON_Meshes and add them to the Slic3r model
     for (const std::unique_ptr<ON_Mesh>& on_mesh_ptr : on_meshes) {
         Slic3r::TriangleMesh s_mesh;
@@ -1191,6 +1256,7 @@ bool CamSlicer::generateToolpath(Aion::Errorlist& errors)
         const std::vector<Slic3r::GCode::InstanceToPrint> s_instances{ Slic3r::GCode::InstanceToPrint(0, *s_po, 0) };
         size_t layer_idx = 0;
         size_t support_idx = 0;
+        size_t printed_layers = 0;
         while (layer_idx < s_po->layers().size() || support_idx < s_po->support_layers().size()) {
             // check for user abort during slicing
             if (isPlanningAborted()) {
@@ -1242,7 +1308,8 @@ bool CamSlicer::generateToolpath(Aion::Errorlist& errors)
             brim_done = true;
 
             // process the extrusions in print order and generate the toolpath points
-            processSortedExtrusions(s_extrusions, s_layer_to_print, tool_config, to_scene, dir, last_pos);
+            processSortedExtrusions(s_extrusions, s_layer_to_print, printed_layers, tool_config, to_scene, dir, last_pos);
+            printed_layers++;
         }
     }
 

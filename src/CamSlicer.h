@@ -43,6 +43,10 @@ private:
     // Apply the options of this cam block to the slicer config
     // @param s_config: reference to the slicer config to apply the options to
 	void applyConfigOptionsToSlicerConfig(Slic3r::DynamicPrintConfig& s_config);
+	// Apply the fan settings of the tool's material to the slicer config.
+	// @param s_config: reference to the slicer config to apply the fan settings to
+    // @return true if the material has fan settings, false if there is no material or not a filament material
+	bool applyMaterialFanSettings(Slic3r::DynamicPrintConfig& s_config) const;
 	// build the slicer config: PrusaSlicer defaults < baseline .ini < cam block options < user config options
     // @param s_config: reference to the slicer config to build
     // @param errors: reference to error list to append errors/warnings/info messages
@@ -55,6 +59,16 @@ private:
 	// @param is_first_layer: whether the path is on the first layer, the first layer speed overrides all other speeds
 	// @return the speed for the given extrusion role in mm/s
 	double getSpeedForExtrusionRole(Slic3r::ExtrusionRole s_role, bool is_small_perimeter, bool is_first_layer) const;
+	// Get the part cooling fan speed of a layer from the fan settings of the slicer config.
+	// @param layer_index: index of the layer in this cam block, 0 is the first layer
+	// @param layer_time: print time of the layer in s, after the slowdown to the minimum layer time
+	// @return the fan speed in % (0-100)
+	int getFanSpeedForLayer(size_t layer_index, double layer_time) const;
+    // Compute the print time of the toolpaths of one layer from layer_begin to the end of the toolpaths.
+    // @param layer_begin: index of the first toolpath 
+	// @param fixed_time[out]: time of the travels in s, they are not slowed down
+	// @param adjustable_time[out]: time of the ToolpathPaths in s, they can be slowed down
+	void computeLayerTime(size_t layer_begin, double& fixed_time, double& adjustable_time) const;
 
 	// Append the points of one element of a Slic3r SmoothPath to a ToolpathPath
 	// @param path_ptr: pointer to the ToolpathPath to fill
@@ -83,11 +97,12 @@ private:
     // Order: skirt, brim, support, then the islands of the object layer and ironing.
 	// @param s_extrusions: the sorted extrusions of the layer
 	// @param s_layer_to_print: the object and support layer the extrusions belong to
+	// @param layer_index: index of the layer in this cam block
 	// @param tool_config: pointer to the tool config to use for the extrusion
 	// @param transform: transformation to apply to the points
 	// @param dir: direction vector to apply to the points
 	// @param last_pos[out]: updated to the last point of the layer in print coordinates
-	void processSortedExtrusions(const std::vector<Slic3r::GCode::ExtrusionOrder::ExtruderExtrusions>& s_extrusions, const Slic3r::GCode::ObjectLayerToPrint& s_layer_to_print, const Aion::ToolConfig* tool_config, const ON_Xform& transform, const ON_3dVector& dir, std::optional<Slic3r::Point>& last_pos);
+	void processSortedExtrusions(const std::vector<Slic3r::GCode::ExtrusionOrder::ExtruderExtrusions>& s_extrusions, const Slic3r::GCode::ObjectLayerToPrint& s_layer_to_print, size_t layer_index, const Aion::ToolConfig* tool_config, const ON_Xform& transform, const ON_3dVector& dir, std::optional<Slic3r::Point>& last_pos);
 
 private:
 	// Components of the volume structure object in the Rhino scene
@@ -138,6 +153,8 @@ private:
 	// Typed copy of the slicer config of the last generateToolpath call.
 	// FullPrintConfig instead of PrintConfig, because region options like ironing_speed are not part of PrintConfig.
 	Slic3r::FullPrintConfig m_print_config;
+	// True if the fan speed is controllable
+	bool m_has_fan_settings = false;
 	// small epsilon to compare if points are equal.
     double slicerEPS = 0.0001;
 };
