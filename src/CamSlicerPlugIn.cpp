@@ -65,21 +65,21 @@ static class CCamSlicerPlugIn thePlugIn;
 
 CCamSlicerPlugIn& CamSlicerPlugIn()
 {
-	// Return a reference to the one and only CCamSlicerPlugIn object
-	return thePlugIn;
+    // Return a reference to the one and only CCamSlicerPlugIn object
+    return thePlugIn;
 }
 
 CCamSlicerPlugIn::CCamSlicerPlugIn()
 {
-	// Description:
-	//   CCamSlicerPlugIn constructor. The constructor is called when the
-	//   plug-in is loaded and "thePlugIn" is constructed. Once the plug-in
-	//   is loaded, CCamSlicerPlugIn::OnLoadPlugIn() is called. The
-	//   constructor should be simple and solid. Do anything that might fail in
-	//   CCamSlicerPlugIn::OnLoadPlugIn().
+    // Description:
+    //   CCamSlicerPlugIn constructor. The constructor is called when the
+    //   plug-in is loaded and "thePlugIn" is constructed. Once the plug-in
+    //   is loaded, CCamSlicerPlugIn::OnLoadPlugIn() is called. The
+    //   constructor should be simple and solid. Do anything that might fail in
+    //   CCamSlicerPlugIn::OnLoadPlugIn().
 
-	// TODO: Add construction code here
-	m_plugin_version = RhinoPlugInVersion();
+    // TODO: Add construction code here
+    m_plugin_version = RhinoPlugInVersion();
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -87,35 +87,35 @@ CCamSlicerPlugIn::CCamSlicerPlugIn()
 
 const wchar_t* CCamSlicerPlugIn::PlugInName() const
 {
-	// Description:
-	//   Plug-in name display string.  This name is displayed by Rhino when
-	//   loading the plug-in, in the plug-in help menu, and in the Rhino
-	//   interface for managing plug-ins.
+    // Description:
+    //   Plug-in name display string.  This name is displayed by Rhino when
+    //   loading the plug-in, in the plug-in help menu, and in the Rhino
+    //   interface for managing plug-ins.
 
-	// TODO: Return a short, friendly name for the plug-in.
-	return RhinoPlugInName();
+    // TODO: Return a short, friendly name for the plug-in.
+    return RhinoPlugInName();
 }
 
 const wchar_t* CCamSlicerPlugIn::PlugInVersion() const
 {
-	// Description:
-	//   Plug-in version display string. This name is displayed by Rhino
-	//   when loading the plug-in and in the Rhino interface for managing
-	//   plug-ins.
+    // Description:
+    //   Plug-in version display string. This name is displayed by Rhino
+    //   when loading the plug-in and in the Rhino interface for managing
+    //   plug-ins.
 
-	// TODO: Return the version number of the plug-in.
-	return m_plugin_version;
+    // TODO: Return the version number of the plug-in.
+    return m_plugin_version;
 }
 
 GUID CCamSlicerPlugIn::PlugInID() const
 {
-	// Description:
-	//   Plug-in unique identifier. The identifier is used by Rhino to
-	//   manage the plug-ins.
+    // Description:
+    //   Plug-in unique identifier. The identifier is used by Rhino to
+    //   manage the plug-ins.
 
-	// TODO: Return a unique identifier for the plug-in.
-	// {538245D1-E68C-4FC2-86B4-EAD3E1500C22}
-	return ON_UuidFromString(RhinoPlugInId());
+    // TODO: Return a unique identifier for the plug-in.
+    // {538245D1-E68C-4FC2-86B4-EAD3E1500C22}
+    return ON_UuidFromString(RhinoPlugInId());
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -123,42 +123,42 @@ GUID CCamSlicerPlugIn::PlugInID() const
 
 BOOL CCamSlicerPlugIn::OnLoadPlugIn()
 {
-	// Description:
-	//   Called after the plug-in is loaded and the constructor has been
-	//   run. This is a good place to perform any significant initialization,
-	//   license checking, and so on.  This function must return TRUE for
-	//   the plug-in to continue to load.
+    // Description:
+    //   Called after the plug-in is loaded and the constructor has been
+    //   run. This is a good place to perform any significant initialization,
+    //   license checking, and so on.  This function must return TRUE for
+    //   the plug-in to continue to load.
 
-	// Remarks:
-	//    Plug-ins are not loaded until after Rhino is started and a default document
-	//    is created.  Because the default document already exists
-	//    CRhinoEventWatcher::On????Document() functions are not called for the default
-	//    document.  If you need to do any document initialization/synchronization then
-	//    override this function and do it here.  It is not necessary to call
-	//    CPlugIn::OnLoadPlugIn() from your derived class.
-	// TODO: Add plug-in initialization code here.
+    // Remarks:
+    //    Plug-ins are not loaded until after Rhino is started and a default document
+    //    is created.  Because the default document already exists
+    //    CRhinoEventWatcher::On????Document() functions are not called for the default
+    //    document.  If you need to do any document initialization/synchronization then
+    //    override this function and do it here.  It is not necessary to call
+    //    CPlugIn::OnLoadPlugIn() from your derived class.
+    // TODO: Add plug-in initialization code here.
 
-	registerAtAion5X();
+    registerAtAion5X();
 
-	return TRUE;
+    return TRUE;
 }
 
 void CCamSlicerPlugIn::OnUnloadPlugIn()
 {
-	// Description:
-	//    Called one time when plug-in is about to be unloaded. By this time,
-	//    Rhino's mainframe window has been destroyed, and some of the SDK
-	//    managers have been deleted. There is also no active document or active
-	//    view at this time. Thus, you should only be manipulating your own objects.
-	//    or tools here.
+    // Description:
+    //    Called one time when plug-in is about to be unloaded. By this time,
+    //    Rhino's mainframe window has been destroyed, and some of the SDK
+    //    managers have been deleted. There is also no active document or active
+    //    view at this time. Thus, you should only be manipulating your own objects.
+    //    or tools here.
 
-	// TODO: Add plug-in cleanup code here.
+    // TODO: Add plug-in cleanup code here.
 }
 
 std::vector<Aion::CamBase*> CCamSlicerPlugIn::getCamBlockTypes()
 {
-	std::vector<Aion::CamBase*> result;
-	result.emplace_back(new CamSlicer(PlugInID()));
-	return result;
+    std::vector<Aion::CamBase*> result;
+    result.emplace_back(new CamSlicer(PlugInID()));
+    return result;
 }
 
