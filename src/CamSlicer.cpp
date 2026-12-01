@@ -801,17 +801,19 @@ void CamSlicer::createToolpathForSlicerpath(Aion::ToolpathPath* const path_ptr, 
         const Slic3r::Point& s_point = s_segment.point;
         ON_3dPoint on_point(Slic3r::unscale<double>(s_point.x()), Slic3r::unscale<double>(s_point.y()), path_z);
         on_point.Transform(transform);
-        // only add new points if they are not equal to the last point,
-        Aion::ToolpathElement* last_point = path_ptr->getLastPoint();
-        if (!last_point || last_point->getPoint().DistanceTo(on_point) > slicerEPS) {
-            path_ptr->appendPoint(on_point, dir);
-            last_point = path_ptr->getLastPoint();
+        Aion::ToolpathElement* const last_point = path_ptr->getLastPoint();
+        // Skip if the last point is equal to the new point.
+        if (last_point && last_point->getPoint().DistanceTo(on_point) <= slicerEPS) {
+            continue;
         }
+        // Add the new point
+        path_ptr->appendPoint(on_point, dir);
+        Aion::ToolpathElement* const new_point = path_ptr->getLastPoint();
         // setWidth must be called first, it sets the height that setmm3_per_mm needs. setmm3_per_mm then
         // recomputes the width as mm3_per_mm / height, so the extruded volume matches the slicer (rounded extrusion edges).
-        last_point->setWidth(s_attributes.width, s_attributes.height);
-        last_point->setmm3_per_mm(s_attributes.mm3_per_mm);
-        last_point->setSpeed(speed);
+        new_point->setWidth(s_attributes.width, s_attributes.height);
+        new_point->setmm3_per_mm(s_attributes.mm3_per_mm);
+        new_point->setSpeed(speed);
     }
 }
 
