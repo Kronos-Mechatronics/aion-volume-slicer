@@ -622,6 +622,7 @@ bool CamSlicer::loadSlicerConfig(Slic3r::DynamicPrintConfig& s_config, Aion::Err
             { "fill_density", "0%" },
             { "support_material", false },
         });
+        errors.push_back(Aion::Error(Aion::ErrorClass::Info, "Spiral vase is printed in flat layers, not as a real spiral."));
     }
 
     // Force Rectilinear infill if the user set 100% infill density.
