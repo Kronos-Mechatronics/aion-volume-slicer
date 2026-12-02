@@ -148,6 +148,10 @@ static const std::vector<std::pair<const char*, std::vector<const char*>>> UNSUP
 // Not listed: options from applyConfigOptionsToSlicerConfig, the speeds, UNSUPPORTED_OPTIONS (incl. the fan settings of Aion's material) and the options without effect for single tool machines.
 // Listing a key here would overwrite the value from the cam block options, because the "Advanced options" are applied last.
 static const std::vector<std::pair<const char*, std::vector<const char*>>> SLICER_OPTION_GROUPS{
+    {"Line widths in mm or % of the line width of this block", {
+        "first_layer_extrusion_width", "perimeter_extrusion_width", "external_perimeter_extrusion_width", "infill_extrusion_width",
+        "solid_infill_extrusion_width", "top_infill_extrusion_width", "support_material_extrusion_width",
+    }},
     {"Layers and perimeters", {
         "spiral_vase", "top_solid_min_thickness", "bottom_solid_min_thickness", "extra_perimeters", "extra_perimeters_on_overhangs",
         "ensure_vertical_shell_thickness", "thin_walls", "thick_bridges", "overhangs", "top_one_perimeter_type",
@@ -241,6 +245,10 @@ static const std::string& getDefaultSlicerOptions()
         Slic3r::DynamicPrintConfig s_config;
         Aion::Errorlist errors;
         _loadBaselineSlicerConfig(s_config, errors);
+        // the line widths follow the line width of the cam block by default
+        for (const char* key : EXTRUSION_WIDTH_KEYS) {
+            s_config.set_deserialize_strict({ { key, "100%" } });
+        }
 
         std::string result;
         for (const auto& [group, keys] : SLICER_OPTION_GROUPS) {
@@ -610,6 +618,15 @@ bool CamSlicer::loadSlicerConfig(Slic3r::DynamicPrintConfig& s_config, Aion::Err
         catch (const std::exception& exc) {
             errors.push_back(Aion::Error(Aion::ErrorClass::Critical, std::string("Could not parse advanced options: ") + exc.what()));
             return false;
+        }
+    }
+
+    // a percentage is relative to the line width of this block
+    for (const char* key : EXTRUSION_WIDTH_KEYS) {
+        Slic3r::ConfigOptionFloatOrPercent* s_width = s_config.option<Slic3r::ConfigOptionFloatOrPercent>(key);
+        if (s_width->percent) {
+            s_width->value = s_width->get_abs_value(m_width->getFloat());
+            s_width->percent = false;
         }
     }
 
