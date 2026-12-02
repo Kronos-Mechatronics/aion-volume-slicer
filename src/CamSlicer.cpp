@@ -1325,6 +1325,12 @@ bool CamSlicer::generateToolpath(Aion::Errorlist& errors)
         errors.push_back(Aion::Error(Aion::ErrorClass::Warning, "No extrusions generated, the object may be too small for the extrusion width / layer height."));
     }
 
+    // Disable rendering of normal arrows in preview.
+    // They are not very useful for volume objects, because the orientation is always the same and the arrows clutter the preview.
+    for(Aion::ToolpathEntityShared& path : m_toolpaths) {
+        path->setShowNormalArrows(false);
+    }
+
     return true;
 }
 
